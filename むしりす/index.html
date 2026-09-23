@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>ルーちゃんのむしりす</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐛</text></svg>">
+<style>
+  body{
+    background:#2b1b3a;
+    color:#ffe6f5;
+    font-family:"Hiragino Maru Gothic Pro","Comic Sans MS",sans-serif;
+    text-align:center;
+    margin:0; padding:16px;
+  }
+  h1{ font-size:26px; color:#ff9ed8; text-shadow:2px 2px #00000055; margin:4px; }
+  #wrap{ display:inline-flex; gap:18px; align-items:flex-start; }
+  canvas{ background:#1a1026; border:4px solid #ff9ed8; border-radius:10px; box-shadow:0 0 20px #ff9ed855; }
+  #side{ text-align:left; font-size:14px; line-height:1.7; max-width:240px; }
+  .key{ background:#ffe6f5; color:#5a2b5a; border-radius:6px; padding:1px 6px; font-weight:bold; }
+  #over{ color:#ff5b8a; font-size:22px; font-weight:bold; display:none; }
+  button{
+    background:#ff9ed8; color:#3a103a; border:none; border-radius:10px;
+    font-size:15px; padding:8px 14px; cursor:pointer; margin-top:8px; font-weight:bold;
+  }
+  button:hover{ background:#ffc1e6; }
+</style>
+</head>
+<body>
+  <h1>🌸 ルーちゃんのむしりす 🌸</h1>
+  <div id="wrap">
+    <canvas id="cv" width="336" height="672"></canvas>
+    <div id="side">
+      <div>スコア：<span id="score">0</span></div>
+      <hr style="border-color:#ff9ed855">
+      <div><span class="key">←</span><span class="key">→</span> 移動</div>
+      <div><span class="key">↑</span> 回転</div>
+      <div><span class="key">↓</span> ソフトドロップ</div>
+      <div><span class="key">スペース</span> ハードドロップ</div>
+      <div><span class="key">C</span> 形を変える（変身！）</div>
+      <hr style="border-color:#ff9ed855">
+      <div>🐛はブロックの上をニョロニョロ歩くよ！</div>
+      <div id="over">ゲームオーバーなんよ！</div>
+      <button onclick="restart()">もう一回やるんよ！</button>
+    </div>
+  </div>
+
+<script>
+const COLS=12, ROWS=24, CELL=28;
+const cv=document.getElementById("cv");
+const ctx=cv.getContext("2d");
+const scoreEl=document.getElementById("score");
+const overEl=document.getElementById("over");
+
+// 色パレット
+const COLORS=["#ff9ed8","#ffd166","#8ad1ff","#a0f0a0","#ff8c69","#c89bff","#ff6b9d"];
+
+// nオミノ定義（n=1〜5）
+const SHAPES={
+  1:[ [[0,0]] ],
+  2:[ [[0,0],[1,0]] ],
+  3:[ [[0,0],[1,0],[2,0]], [[0,0],[1,0],[0,1]] ],
+  4:[
+    [[0,0],[1,0],[2,0],[3,0]],
+    [[0,0],[1,0],[2,0],[2,1]],
+    [[0,0],[1,0],[2,0],[0,1]],
+    [[1,0],[2,0],[0,1],[1,1]],
+    [[0,0],[1,0],[1,1],[2,1]],
+    [[0,1],[1,1],[1,0],[2,0]],
+    [[0,0],[1,0],[1,1],[2,0]]
+  ],
+  5:[
+    [[0,0],[1,0],[2,0],[3,0],[4,0]],
+    [[0,0],[1,0],[0,1],[1,1],[0,2]],
+    [[0,0],[1,0],[2,0],[3,0],[0,1]],
+    [[0,0],[1,0],[2,0],[1,1],[1,2]],
+    [[0,0],[2,0],[0,1],[1,1],[2,1]],
+    [[0,0],[0,1],[0,2],[1,2],[2,2]],
+    [[0,0],[1,0],[1,1],[1,2],[2,2]],
+    [[0,0],[1,0],[1,1],[2,1],[2,2]],
+    [[0,0],[1,0],[1,1],[1,2],[1,3]],
+    [[0,0],[0,1],[1,1],[1,2],[2,2]]
+  ]
+};
+
+let grid, bugs, score, current, gameOver, dropTimer, bugTimer;
+
+function reset(){
+  grid=Array.from({length:ROWS},()=>new Array(COLS).fill(0));
+  bugs=[];
+  score=0; gameOver=false;
+  dropTimer=0; bugTimer=0;
+  overEl.style.display="none";
+  spawn();
+  updateUI();
+}
+
+function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+function randShape(){
+  const n=1+Math.floor(Math.random()*5);
+  const cells=pick(SHAPES[n]).map(c=>[...c]);
+  return { n, cells:normalize(cells), color:pick(COLORS), px:Math.floor(COLS/2)-1, py:0 };
+}
+
+function normalize(cells){
+  const minX=Math.min(...cells.map(c=>c[0]));
+  const minY=Math.min(...cells.map(c=>c[1]));
+  return cells.map(([x,y])=>[x-minX,y-minY]);
+}
+
+function rotate(cells){ return cells.map(([x,y])=>[y,-x]); }
+
+function spawn(){
+  current=randShape();
+  if(collide()){ gameOver=true; overEl.style.display="block"; }
+}
+
+function collide(){
+  for(const [x,y] of current.cells){
+    const gx=current.px+x, gy=current.py+y;
+    if(gx<0||gx>=COLS||gy>=ROWS) return true;
+    if(gy>=0 && grid[gy][gx]) return true;
+  }
+  return false;
+}
+
+function tryMove(dx,dy){
+  current.px+=dx; current.py+=dy;
+  if(collide()){ current.px-=dx; current.py-=dy; return false; }
+  return true;
+}
+
+function morph(){
+  const n=1+Math.floor(Math.random()*5);
+  const cells=normalize(pick(SHAPES[n]).map(c=>[...c]));
+  const old=current.cells;
+  current.cells=cells;
+  if(collide()){ current.cells=old; } // 入らなきゃ元に戻す
+}
+
+function lock(){
+  for(const [x,y] of current.cells){
+    const gx=current.px+x, gy=current.py+y;
+    if(gy>=0) grid[gy][gx]=current.color;
+  }
+  crushBugs();
+  clearLines();
+  spawnBug();
+  spawn();
+  updateUI();
+}
+
+function crushBugs(){
+  for(const [x,y] of current.cells){
+    const gx=current.px+x, gy=current.py+y;
+    for(const b of bugs){
+      const i=b.segs.findIndex(s=>s[0]===gx&&s[1]===gy);
+      if(i>=0){ b.segs.splice(i,1); }
+    }
+  }
+  bugs=bugs.filter(b=>b.segs.length>0);
+}
+
+function clearLines(){
+  let cleared=0;
+  for(let y=ROWS-1;y>=0;y--){
+    if(grid[y].every(c=>c)){ grid.splice(y,1); grid.unshift(new Array(COLS).fill(0)); cleared++; y++; }
+  }
+  if(cleared) score+=cleared*cleared*10;
+}
+
+// 虫のステート定義
+const BUG_STATE = {
+  DESCEND: 0,      // 壁沿いに降下中
+  HORIZONTAL: 1,   // 床/ブロック上で横移動
+  CLIMB_UP: 2,     // 壁登り
+  TRAVERSE_TOP: 3, // 天井横断
+  CLIMB_DOWN: 4    // 下降
+};
+
+function getSpawnCandidates() {
+  const cands = [];
+  // 1. 左右画面端：最下部の空きのみ（地面または一番上のブロックの上）
+  for (const x of [0, COLS - 1]) {
+    let spawnY = ROWS - 1;
+    while (spawnY >= 0 && (grid[spawnY][x] || bugAt(x, spawnY))) spawnY--;
+    const isGround = spawnY === ROWS - 1;
+    const isOnBlock = spawnY >= 0 && spawnY < ROWS - 1 && grid[spawnY + 1][x];
+    if (spawnY >= 0 && (isGround || isOnBlock)) {
+      const dir = x === 0 ? 1 : -1;
+      const wallSide = x === 0 ? -1 : 1;
+      cands.push({x, y: spawnY, dir, wallSide});
+    }
+  }
+  // 2. 密閉された隙間：左右がブロックで囲まれた空きスペース
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 1; x < COLS - 1; x++) {
+      if (!grid[y][x] && !bugAt(x, y)) {
+        const leftBlock = grid[y][x - 1];
+        const rightBlock = grid[y][x + 1];
+        if (leftBlock && rightBlock) {
+          const dir = Math.random() < 0.5 ? 1 : -1;
+          const wallSide = dir === 1 ? -1 : 1;
+          cands.push({x, y, dir, wallSide});
+        }
+      }
+    }
+  }
+  return cands;
+}
+
+function spawnBug(){
+  const cands = getSpawnCandidates();
+  if (cands.length && Math.random() < 0.8) {
+    const c = pick(cands);
+    const maxLen = 3 + Math.floor(Math.random() * 3);
+    const segs = [[c.x, c.y], [c.x, c.y]];
+    const lifespan = 40 + Math.floor(Math.random() * 60);
+    const history = segs.map(([x, y]) => ({x, y}));
+    bugs.push({segs, dir: c.dir, maxLen, age:0, lifespan, state:BUG_STATE.DESCEND, history, wallSide: c.wallSide});
+  }
+}
+
+function bugAt(x,y){ return bugs.some(b=>b.segs.some(s=>s[0]===x&&s[1]===y)); }
+
+function hasSupport(x, y) {
+  // 最下行は床扱い＝足場あり
+  if (y >= ROWS - 1) return true;
+  return grid[y + 1][x];
+}
+
+function freezeBug(b) {
+  for (const s of b.segs) {
+    if (s[1] >= 0 && s[1] < ROWS && s[0] >= 0 && s[0] < COLS && !grid[s[1]][s[0]]) {
+      grid[s[1]][s[0]] = "#8a8a8a";
+    }
+  }
+}
+
+function canMoveTo(x, y, bug) {
+  return x >= 0 && x < COLS && y >= 0 && y < ROWS && !grid[y][x] && !bugAt(x, y);
+}
+
+function hasWallOnSide(bug, x, y) {
+  const wx = x + bug.wallSide;
+  // ブロックがある
+  if (wx >= 0 && wx < COLS && grid[y][wx]) return true;
+  // 画面端も壁扱い
+  if (bug.wallSide === 1 && x === COLS - 1) return true;  // 右端で右向き
+  if (bug.wallSide === -1 && x === 0) return true;       // 左端で左向き
+  return false;
+}
+
+// セグメントが支えられているか（足場 または 壁接触）
+// 胴体同士の隣接では支えにならない（浮遊防止）
+function isSupported(bug, segIndex) {
+  const [x, y] = bug.segs[segIndex];
+  // 足場（真下にブロック）
+  if (hasSupport(x, y)) return true;
+  // 壁接触（wallSide方向にブロック）
+  const wx = x + bug.wallSide;
+  if (wx >= 0 && wx < COLS && grid[y][wx]) return true;
+  // 画面端も壁扱い
+  if ((bug.wallSide === 1 && x === COLS - 1) || (bug.wallSide === -1 && x === 0)) return true;
+  return false;
+}
+
+function moveBugs() {
+  for (const b of bugs) {
+    b.age++;
+    const head = b.segs[0];
+    const hx = head[0], hy = head[1];
+    let nx = hx, ny = hy;
+
+    switch (b.state) {
+      case BUG_STATE.DESCEND: {
+        // 壁沿いに下へ降りる（壁側にブロックがある限り下降）
+        if (canMoveTo(hx, hy + 1, b) && hasWallOnSide(b, hx, hy + 1)) {
+          nx = hx; ny = hy + 1;
+        }
+        // 着地（足場がある）または壁が途切れた → 横移動へ
+        else if (hasSupport(hx, hy) || !hasWallOnSide(b, hx, hy)) {
+          b.state = BUG_STATE.HORIZONTAL;
+          b.dir = b.wallSide; // 進行方向＝壁側方向
+          const fx = hx + b.dir;
+          if (canMoveTo(fx, hy, b)) {
+            nx = fx; ny = hy;
+          }
+        }
+        // 下も壁側もダメ → 横移動試す
+        else {
+          b.state = BUG_STATE.HORIZONTAL;
+          const fx = hx + b.dir;
+          if (canMoveTo(fx, hy, b)) {
+            nx = fx; ny = hy;
+          } else {
+            b.dir *= -1;
+          }
+        }
+        break;
+      }
+
+      case BUG_STATE.HORIZONTAL: {
+        const fx = hx + b.dir;
+        if (canMoveTo(fx, hy, b)) {
+          nx = fx; ny = hy;
+        }
+        else if (!canMoveTo(fx, hy, b) && hasWallOnSide(b, hx, hy)) {
+          if (canMoveTo(hx, hy - 1, b)) {
+            nx = hx; ny = hy - 1;
+            b.state = BUG_STATE.CLIMB_UP;
+          } else {
+            b.dir *= -1;
+          }
+        }
+        else if (!canMoveTo(fx, hy, b)) {
+          const wx = hx + b.wallSide;
+          if (canMoveTo(wx, hy, b)) {
+            nx = wx; ny = hy;
+          } else if (canMoveTo(hx, hy + 1, b)) {
+            nx = hx; ny = hy + 1;
+          } else {
+            b.dir *= -1;
+          }
+        }
+        break;
+      }
+
+      case BUG_STATE.CLIMB_UP: {
+        if (canMoveTo(hx, hy - 1, b) && hasWallOnSide(b, hx, hy - 1)) {
+          nx = hx; ny = hy - 1;
+        } else {
+          b.state = BUG_STATE.TRAVERSE_TOP;
+          b.dir = -b.wallSide;
+          const tx = hx + b.dir;
+          if (canMoveTo(tx, hy, b)) {
+            nx = tx; ny = hy;
+          } else {
+            b.state = BUG_STATE.CLIMB_DOWN;
+          }
+        }
+        break;
+      }
+
+      case BUG_STATE.TRAVERSE_TOP: {
+        const tx = hx + b.dir;
+        if (canMoveTo(hx, hy + 1, b) && hasWallOnSide(b, hx, hy)) {
+          b.state = BUG_STATE.CLIMB_DOWN;
+          nx = hx; ny = hy + 1;
+        }
+        else if (canMoveTo(tx, hy, b)) {
+          nx = tx; ny = hy;
+        }
+        else {
+          b.dir *= -1;
+          const tx2 = hx + b.dir;
+          if (canMoveTo(tx2, hy, b)) {
+            nx = tx2; ny = hy;
+          } else {
+            b.state = BUG_STATE.CLIMB_DOWN;
+          }
+        }
+        break;
+      }
+
+      case BUG_STATE.CLIMB_DOWN: {
+        if (canMoveTo(hx, hy + 1, b) && hasWallOnSide(b, hx, hy + 1)) {
+          nx = hx; ny = hy + 1;
+        }
+        else if (hasSupport(hx, hy) || !hasWallOnSide(b, hx, hy)) {
+          b.state = BUG_STATE.HORIZONTAL;
+          b.dir = b.wallSide;
+          const fx = hx + b.dir;
+          if (canMoveTo(fx, hy, b)) {
+            nx = fx; ny = hy;
+          }
+        } else {
+          b.state = BUG_STATE.HORIZONTAL;
+          const fx = hx + b.dir;
+          if (canMoveTo(fx, hy, b)) {
+            nx = fx; ny = hy;
+          } else {
+            b.dir *= -1;
+          }
+        }
+        break;
+      }
+    }
+
+    if (nx !== hx || ny !== hy) {
+      b.history.unshift({x: nx, y: ny});
+      if (b.history.length > b.maxLen) b.history.pop();
+
+      b.segs = b.history.slice(0, b.segs.length).map(p => [p.x, p.y]);
+
+      if (b.segs.length < b.maxLen && Math.random() < 0.3) {
+        const last = b.history[b.history.length - 1];
+        b.history.push({x: last.x, y: last.y});
+        b.segs.push([last.x, last.y]);
+      }
+
+      for (let i = 0; i < b.segs.length; i++) {
+        if (!isSupported(b, i)) {
+          b.segs = b.segs.slice(0, i);
+          b.history = b.history.slice(0, i);
+          break;
+        }
+      }
+      if (b.segs.length === 0) b.dead = true;
+    }
+
+    if (b.age > b.lifespan) {
+      freezeBug(b);
+      b.dead = true;
+    }
+  }
+  bugs = bugs.filter(b => !b.dead && b.segs.length > 0);
+}
+
+
+function hardDrop(){
+  if(gameOver) return;
+  while(tryMove(0,1)){}
+  lock();
+}
+
+function softDrop(){
+  if(gameOver) return;
+  if(!tryMove(0,1)) lock();
+}
+
+document.addEventListener("keydown",e=>{
+  if(gameOver) return;
+  if(e.key==="ArrowLeft") tryMove(-1,0);
+  else if(e.key==="ArrowRight") tryMove(1,0);
+  else if(e.key==="ArrowUp"){
+    current.cells=normalize(rotate(current.cells));
+    if(collide()) current.cells=normalize(rotate(rotate(rotate(current.cells))));
+  }
+  else if(e.key==="ArrowDown") softDrop();
+  else if(e.key===" "){ e.preventDefault(); hardDrop(); }
+  else if(e.key==="c"||e.key==="C") morph();
+});
+
+function updateUI(){
+  scoreEl.textContent=score;
+}
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    if(grid[y][x]){
+      ctx.fillStyle=grid[y][x];
+      ctx.fillRect(x*CELL,y*CELL,CELL-1,CELL-1);
+    }
+  }
+  ctx.font=(CELL-4)+"px serif";
+  ctx.textBaseline="bottom";
+  ctx.lineCap="round"; ctx.lineJoin="round";
+  for(const b of bugs){
+    const pts=b.segs.map(s=>[s[0]*CELL+CELL/2, (s[1]+1)*CELL-CELL/2]);
+    if(pts.length>1){
+      ctx.strokeStyle="#6fbf3f"; ctx.lineWidth=CELL*0.55;
+      ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
+      for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i][0],pts[i][1]);
+      ctx.stroke();
+    }
+    for(let i=0;i<pts.length;i++){
+      ctx.fillStyle = i===0 ? "#ff7ec0" : "#8fd45a";
+      ctx.beginPath(); ctx.arc(pts[i][0],pts[i][1], CELL*0.30, 0, Math.PI*2); ctx.fill();
+    }
+    const h=pts[0];
+    ctx.fillStyle="#fff";
+    ctx.beginPath(); ctx.arc(h[0]-4,h[1]-3,3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(h[0]+4,h[1]-3,3,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#222";
+    ctx.beginPath(); ctx.arc(h[0]-4,h[1]-3,1.5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(h[0]+4,h[1]-3,1.5,0,Math.PI*2); ctx.fill();
+  }
+  if(current && !gameOver){
+    ctx.fillStyle=current.color;
+    for(const [x,y] of current.cells){
+      const gx=current.px+x, gy=current.py+y;
+      if(gy>=0) ctx.fillRect(gx*CELL,gy*CELL,CELL-1,CELL-1);
+    }
+  }
+}
+
+let last=0;
+const DROP=450;
+function loop(t){
+  if(!gameOver){
+    if(t-last>DROP){ last=t; if(!tryMove(0,1)) lock(); bugTimer++; if(bugTimer>1){ bugTimer=0; moveBugs(); updateUI(); } }
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function restart(){ reset(); }
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

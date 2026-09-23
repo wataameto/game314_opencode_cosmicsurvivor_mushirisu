@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title> cosmic Survivor</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic', 'Hiragino Sans', 'Segoe UI', sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+        }
+        canvas {
+            display: block;
+            border: 2px solid #1a1a3a;
+            border-radius: 8px;
+            box-shadow: 0 0 40px rgba(100, 100, 255, 0.3);
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            z-index: 10;
+        }
+        #score {
+            font-size: 28px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(100, 200, 255, 0.8);
+        }
+        #hp {
+            width: 150px;
+            height: 8px;
+            background: #333;
+            border-radius: 4px;
+            margin-top: 8px;
+            overflow: hidden;
+        }
+        #hpBar {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #ff4444, #44ff44);
+            transition: width 0.2s;
+        }
+        #combo {
+            font-size: 16px;
+            color: #ffaa00;
+            margin-top: 4px;
+        }
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(10, 10, 26, 0.95);
+            z-index: 20;
+            color: #fff;
+        }
+        #gameOverScreen { display: none; }
+        h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            background: linear-gradient(135deg, #00d4ff, #7b2fff, #ff2d95);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .subtitle {
+            font-size: 14px;
+            color: #888;
+            margin-bottom: 30px;
+        }
+        .btn {
+            padding: 15px 40px;
+            font-size: 20px;
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            background: linear-gradient(135deg, #00d4ff, #7b2fff);
+            color: #fff;
+            font-weight: bold;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px rgba(100, 150, 255, 0.5);
+        }
+        #finalScore {
+            font-size: 36px;
+            color: #ffaa00;
+            margin: 15px 0;
+        }
+        .instructions {
+            color: #aaa;
+            font-size: 13px;
+            margin-top: 15px;
+            text-align: center;
+            line-height: 1.8;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="game"></canvas>
+        <div id="ui">
+            <div id="score">SCORE: 0</div>
+            <div id="hp"><div id="hpBar"></div></div>
+            <div id="combo"></div>
+        </div>
+        <div id="startScreen">
+            <h1>COSMIC SURVIVOR</h1>
+            <p class="subtitle">宇宙の涯てで生き残れ</p>
+            <button class="btn" onclick="startGame()">START</button>
+            <div class="instructions">
+                マウス / タップで移動<br>
+                敵を避けながらポイントを集めよ<br>
+                キルコンボで高得点！
+            </div>
+        </div>
+        <div id="gameOverScreen">
+            <h1>GAME OVER</h1>
+            <div id="finalScore">0</div>
+            <p class="subtitle" id="finalWave"></p>
+            <button class="btn" onclick="startGame()">RETRY</button>
+        </div>
+    </div>
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width = 700;
+        const H = canvas.height = 500;
+
+        let player, enemies, particles, powerups, stars;
+        let score, combo, maxCombo, hp, maxHp, wave, waveTimer;
+        let mouseX = W / 2, mouseY = H / 2;
+        let gameRunning = false;
+        let screenShake = 0;
+        let time = 0;
+
+        function init() {
+            player = { x: W / 2, y: H / 2, r: 12, vx: 0, vy: 0, invincible: 0, trail: [] };
+            enemies = [];
+            particles = [];
+            powerups = [];
+            score = 0;
+            combo = 0;
+            maxCombo = 0;
+            hp = maxHp = 5;
+            wave = 0;
+            waveTimer = 0;
+            time = 0;
+            stars = [];
+            for (let i = 0; i < 100; i++) {
+                stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + 0.5, sp: Math.random() * 0.5 + 0.1 });
+            }
+        }
+
+        function spawnEnemy() {
+            const side = Math.random() * 4 | 0;
+            let x, y;
+            if (side === 0) { x = -20; y = Math.random() * H; }
+            else if (side === 1) { x = W + 20; y = Math.random() * H; }
+            else if (side === 2) { x = Math.random() * W; y = -20; }
+            else { x = Math.random() * W; y = H + 20; }
+
+            const types = ['normal', 'fast', 'big', 'spiral'];
+            const type = types[Math.min(wave, types.length - 1)];
+            let e = { x, y, r: 10, type, angle: 0, timer: 0 };
+
+            if (type === 'normal') {
+                e.r = 10 + Math.random() * 5;
+                e.speed = 1.2 + wave * 0.1;
+            } else if (type === 'fast') {
+                e.r = 7;
+                e.speed = 2.5 + wave * 0.15;
+            } else if (type === 'big') {
+                e.r = 20 + Math.random() * 10;
+                e.speed = 0.6 + wave * 0.05;
+            } else if (type === 'spiral') {
+                e.r = 8;
+                e.speed = 1.5;
+            }
+            enemies.push(e);
+        }
+
+        function spawnPowerup(x, y) {
+            if (Math.random() < 0.3) {
+                const types = ['heal', 'shield', 'magnet'];
+                powerups.push({
+                    x, y,
+                    type: types[Math.random() * types.length | 0],
+                    life: 300,
+                    angle: 0
+                });
+            }
+        }
+
+        function explode(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                const a = Math.random() * Math.PI * 2;
+                const s = Math.random() * 4 + 1;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(a) * s,
+                    vy: Math.sin(a) * s,
+                    life: 30 + Math.random() * 20,
+                    maxLife: 50,
+                    r: Math.random() * 3 + 1,
+                    color
+                });
+            }
+        }
+
+        function dist(a, b) {
+            return Math.hypot(a.x - b.x, a.y - b.y);
+        }
+
+        function update() {
+            if (!gameRunning) return;
+            time++;
+            waveTimer++;
+            if (waveTimer > 600) {
+                wave++;
+                waveTimer = 0;
+            }
+
+            const spawnRate = Math.max(10, 40 - wave * 3);
+            if (time % spawnRate === 0) spawnEnemy();
+
+            // Player movement
+            const dx = mouseX - player.x;
+            const dy = mouseY - player.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 2) {
+                const speed = Math.min(d * 0.08, 6);
+                player.vx = (dx / d) * speed;
+                player.vy = (dy / d) * speed;
+            } else {
+                player.vx *= 0.8;
+                player.vy *= 0.8;
+            }
+            player.x += player.vx;
+            player.y += player.vy;
+            player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+            player.y = Math.max(player.r, Math.min(H - player.r, player.y));
+            if (player.invincible > 0) player.invincible--;
+
+            player.trail.push({ x: player.x, y: player.y, life: 15 });
+            if (player.trail.length > 20) player.trail.shift();
+            player.trail.forEach(t => t.life--);
+
+            // Enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.type === 'spiral') {
+                    e.timer += 0.05;
+                    const tx = player.x + Math.cos(e.timer * 3) * 100;
+                    const ty = player.y + Math.sin(e.timer * 3) * 100;
+                    const ad = Math.hypot(tx - e.x, ty - e.y);
+                    e.x += (tx - e.x) / ad * e.speed;
+                    e.y += (ty - e.y) / ad * e.speed;
+                } else {
+                    const ad = Math.hypot(player.x - e.x, player.y - e.y);
+                    e.x += (player.x - e.x) / ad * e.speed;
+                    e.y += (player.y - e.y) / ad * e.speed;
+                }
+
+                // Collision with player
+                if (dist(player, e) < player.r + e.r) {
+                    if (player.invincible <= 0) {
+                        hp--;
+                        combo = 0;
+                        screenShake = 10;
+                        explode(player.x, player.y, '#ff4444', 20);
+                        player.invincible = 45;
+                        if (hp <= 0) {
+                            gameOver();
+                            return;
+                        }
+                    }
+                }
+
+                // Remove off-screen
+                if (e.x < -60 || e.x > W + 60 || e.y < -60 || e.y > H + 60) {
+                    enemies.splice(i, 1);
+                    score += 10;
+                    combo++;
+                    maxCombo = Math.max(maxCombo, combo);
+                }
+            }
+
+            // Powerups
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                const p = powerups[i];
+                p.life--;
+                p.angle += 0.05;
+                if (p.life <= 0) { powerups.splice(i, 1); continue; }
+                if (dist(player, p) < player.r + 18) {
+                    if (p.type === 'heal') { hp = Math.min(maxHp, hp + 1); }
+                    else if (p.type === 'shield') { player.invincible = 180; }
+                    else if (p.type === 'magnet') {
+                        enemies.forEach(e => {
+                            const ad = Math.hypot(player.x - e.x, player.y - e.y);
+                            e.x += (player.x - e.x) / ad * 80;
+                            e.y += (player.y - e.y) / ad * 80;
+                        });
+                        combo += 20;
+                    }
+                    explode(p.x, p.y, '#ffff00', 15);
+                    powerups.splice(i, 1);
+                }
+            }
+
+            // Magnet effect on nearby enemies
+            if (time % 3 === 0) {
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    const e = enemies[i];
+                    if (dist(player, e) < 60) {
+                        score += 5 + combo;
+                        combo++;
+                        maxCombo = Math.max(maxCombo, combo);
+                        spawnPowerup(e.x, e.y);
+                        explode(e.x, e.y, e.type === 'big' ? '#ff8800' : '#00ffff', 12);
+                        enemies.splice(i, 1);
+                        screenShake = 3;
+                    }
+                }
+            }
+
+            // Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vx *= 0.95;
+                p.vy *= 0.95;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            if (screenShake > 0) screenShake -= 0.5;
+
+            // Stars
+            stars.forEach(s => { s.y += s.sp; if (s.y > H) s.y = 0; });
+
+            document.getElementById('score').textContent = 'SCORE: ' + score;
+            document.getElementById('hpBar').style.width = (hp / maxHp * 100) + '%';
+            document.getElementById('combo').textContent = combo > 5 ? 'COMBO x' + combo : '';
+        }
+
+        function draw() {
+            ctx.save();
+            if (screenShake > 0) {
+                ctx.translate(
+                    (Math.random() - 0.5) * screenShake * 2,
+                    (Math.random() - 0.5) * screenShake * 2
+                );
+            }
+
+            ctx.fillStyle = '#0a0a1a';
+            ctx.fillRect(0, 0, W, H);
+
+            // Stars
+            stars.forEach(s => {
+                ctx.fillStyle = `rgba(255,255,255,${0.3 + Math.sin(time * 0.02 + s.x) * 0.2})`;
+                ctx.fillRect(s.x, s.y, s.s, s.s);
+            });
+
+            // Particles
+            particles.forEach(p => {
+                const alpha = p.life / p.maxLife;
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r * alpha, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            // Powerups
+            powerups.forEach(p => {
+                const colors = { heal: '#44ff44', shield: '#4488ff', magnet: '#ffaa00' };
+                const labels = { heal: '+', shield: 'O', magnet: 'M' };
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.angle);
+                ctx.fillStyle = colors[p.type];
+                ctx.globalAlpha = 0.5 + Math.sin(time * 0.1) * 0.3;
+                ctx.beginPath();
+                ctx.arc(0, 0, 14, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 12px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(labels[p.type], 0, 0);
+                ctx.restore();
+            });
+
+            // Enemies
+            enemies.forEach(e => {
+                ctx.save();
+                ctx.translate(e.x, e.y);
+                const colors = { normal: '#ff4466', fast: '#ff8800', big: '#cc44ff', spiral: '#00ffff' };
+                const c = colors[e.type];
+                ctx.shadowColor = c;
+                ctx.shadowBlur = 15;
+                ctx.fillStyle = c;
+                ctx.beginPath();
+                if (e.type === 'big') {
+                    for (let i = 0; i < 6; i++) {
+                        const a = (i / 6) * Math.PI * 2 + time * 0.02;
+                        ctx.lineTo(Math.cos(a) * e.r, Math.sin(a) * e.r);
+                    }
+                    ctx.closePath();
+                } else if (e.type === 'fast') {
+                    for (let i = 0; i < 3; i++) {
+                        const a = (i / 3) * Math.PI * 2 - Math.PI / 2 + time * 0.05;
+                        ctx.lineTo(Math.cos(a) * e.r, Math.sin(a) * e.r);
+                    }
+                    ctx.closePath();
+                } else {
+                    ctx.arc(0, 0, e.r, 0, Math.PI * 2);
+                }
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            });
+
+            // Player trail
+            player.trail.forEach(t => {
+                if (t.life > 0) {
+                    ctx.globalAlpha = t.life / 15 * 0.3;
+                    ctx.fillStyle = player.invincible > 0 ? '#ffff00' : '#00d4ff';
+                    ctx.beginPath();
+                    ctx.arc(t.x, t.y, player.r * 0.6 * (t.life / 15), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+            ctx.globalAlpha = 1;
+
+            // Player
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.shadowColor = player.invincible > 0 ? '#ffff00' : '#00d4ff';
+            ctx.shadowBlur = 20;
+            ctx.fillStyle = player.invincible > 0 ? '#ffff00' : '#00d4ff';
+            ctx.beginPath();
+            ctx.arc(0, 0, player.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(0, 0, player.r * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.restore();
+
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            document.getElementById('startScreen').style.display = 'none';
+            document.getElementById('gameOverScreen').style.display = 'none';
+            init();
+            gameRunning = true;
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('gameOverScreen').style.display = 'flex';
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('finalWave').textContent = 'WAVE ' + wave + ' / MAX COMBO x' + maxCombo;
+            explode(player.x, player.y, '#ff2d95', 40);
+            explode(player.x, player.y, '#00d4ff', 30);
+        }
+
+        canvas.addEventListener('mousemove', e => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = (e.clientX - rect.left) * (W / rect.width);
+            mouseY = (e.clientY - rect.top) * (H / rect.height);
+        });
+
+        canvas.addEventListener('touchmove', e => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+            mouseY = (e.touches[0].clientY - rect.top) * (H / rect.height);
+        }, { passive: false });
+
+        canvas.addEventListener('touchstart', e => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            mouseX = (e.touches[0].clientX - rect.left) * (W / rect.width);
+            mouseY = (e.touches[0].clientY - rect.top) * (H / rect.height);
+        }, { passive: false });
+
+        init();
+        gameLoop();
+    </script>
+</body>
+</html>
